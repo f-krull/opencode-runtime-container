@@ -95,6 +95,12 @@ raw `podman stop`, which may lose recent cookies.
 ```
 
 - `browser/Dockerfile` — minimal Debian + Chromium image (`dev-browser`).
+- GPU acceleration is used when the host exposes `/dev/dri` and the invoking
+  user can open it. `browser.sh` runs inside the OpenCode container, where
+  `/dev/dri` is not visible, so it probes through Podman, starts Chromium with
+  `--use-angle=vulkan`, and bind-mounts `/dev/dri` to preserve the host udev
+  `uaccess` ACL. Without that path it falls back to SwiftShader. `browser.sh
+  status` reports which mode is active.
 - `browser-cli/browser-cli.mjs` — CLI driver for agents (playwright-core); `browser-cli.mjs help` lists commands.
 - `skills/shared-browser/` — global skill source (registered via `skills.paths` in the host's `~/.config/opencode/opencode.json`).
 - `browser-profile/<project-key>/` — per-project profile; logins survive restarts (gitignored). The old `dev-browser` container and `browser-profile/` are legacy and are not managed by the per-project commands; stop the old container with `podman stop dev-browser` when ready.

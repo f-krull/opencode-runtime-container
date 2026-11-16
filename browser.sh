@@ -105,6 +105,16 @@ image_exists() {
     podman image inspect "${IMAGE_NAME}" >/dev/null 2>&1
 }
 
+# Probe the GPU through Podman: this script runs inside the OpenCode container,
+# where /dev/dri is not visible. The bind mount preserves the host udev uaccess
+# ACL; a bare --device creates a node owned by the unmapped root:render IDs,
+# which denies access from the rootless user namespace.
+gpu_works() {
+    podman run --rm --userns=keep-id --device /dev/dri "${IMAGE_NAME}" sh -c 'true' >/dev/null 2>&1 || return 1
+    podman run --rm --userns=keep-id --device /dev/dri -v /dev/dri:/dev/dri "${IMAGE_NAME}" \
+        sh -c 'exec 3</dev/dri/renderD128' >/dev/null 2>&1
+}
+
 container_status() {
     podman container inspect --format '{{.State.Status}}' "${CONTAINER_NAME}" 2>/dev/null || true
 }
@@ -231,8 +241,8 @@ build_image() {
 }
 
 start_browser() {
-    local mode="$1" status port
-    local -a chrome_args
+    local mode="$1" status port gpu_mode
+    local -a chrome_args gpu_args gpu_run_args
 
     case "${mode}" in
         headless|headful) ;;
@@ -260,6 +270,18 @@ start_browser() {
     mkdir -p "${PROFILE_DIR}"
     rm -f "${ENDPOINT_FILE}" "${DEVTOOLS_FILE}" "${MODE_FILE}"
 
+    if gpu_works; then
+        gpu_mode=accelerated
+        gpu_args=(--use-angle=vulkan)
+        gpu_run_args=(--device /dev/dri -v /dev/dri:/dev/dri)
+        echo "→ GPU acceleration: ANGLE/Vulkan"
+    else
+        gpu_mode=software
+        gpu_args=(--disable-gpu --enable-unsafe-swiftshader)
+        gpu_run_args=()
+        echo "→ GPU acceleration unavailable; using SwiftShader"
+    fi
+
     chrome_args=(
         /usr/bin/chromium
         --user-data-dir=/profile
@@ -271,7 +293,7 @@ start_browser() {
         --hide-crash-restore-bubble
         --password-store=basic
         --disable-dev-shm-usage
-        --disable-gpu
+        "${gpu_args[@]}"
         --no-sandbox
     )
 
@@ -294,7 +316,9 @@ start_browser() {
         --label "dev-browser.project=${PROJECT_DIR}" \
         --label "dev-browser.profile=${PROFILE_DIR}" \
         --label "dev-browser.mode=${mode}" \
+        --label "dev-browser.gpu=${gpu_mode}" \
         --userns=keep-id \
+        "${gpu_run_args[@]}" \
         --network host \
         -e "DISPLAY=${DISPLAY_NAME}" \
         -v /tmp/.X11-unix:/tmp/.X11-unix \
@@ -399,6 +423,11 @@ status_browser() {
     else
         echo "cdp:      ${url:-unreachable}"
     fi
+    case "$(label_value "${CONTAINER_NAME}" "dev-browser.gpu")" in
+        accelerated) echo "gpu:      enabled (/dev/dri)" ;;
+        software)    echo "gpu:      software fallback" ;;
+        *)           echo "gpu:      unknown (started by an older browser.sh)" ;;
+    esac
     echo "display:  ${DISPLAY_NAME} (used only in headful mode)"
 }
 

@@ -6,6 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-liberation \
     fonts-dejavu-core \
     fonts-noto-color-emoji \
+    mesa-vulkan-drivers \
     tzdata \
  && rm -rf /var/lib/apt/lists/*
 
