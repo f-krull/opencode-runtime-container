@@ -149,6 +149,7 @@ RUN ARCH="${TARGETARCH}" && \
 USER ${USERNAME}
 RUN mkdir -p /home/${USERNAME}/.config/opencode/
 RUN mkdir -p /home/${USERNAME}/.local/share/
+RUN mkdir -p -m 700 /home/${USERNAME}/.ssh/sockets
 # Create default .bashrc so bash login shells work with the mounted bashrc
 RUN echo "# dev shell" > /home/${USERNAME}/.bashrc
 WORKDIR /workspace

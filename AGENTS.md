@@ -163,9 +163,9 @@ Only explicitly mounted directories are accessible to OpenCode. Key mounts in op
 - Project directory (current working directory, mounted at same path)
 - This tooling repo (mounted at the same path; provides the shared-browser skill + browser-cli/browser.sh to every project)
 - `~/.config/opencode/` (OpenCode settings)
-- `~/.ssh/config` and sockets (SSH access)
+- `~/.ssh/config` and the selected per-host ControlMaster socket dirs, mounted read-only (SSH access without exposing every host)
 - `$XDG_RUNTIME_DIR/podman/podman.sock` (rootless Podman API socket for dependency execution; user-owned, so OpenCode gets the user's privileges at most — not root)
-- `.opencode/tmp/<project-key>` (per-project scratch space mounted at `/tmp/opencode`; shadows any stale root-owned temp dir in the image)
+- `.opencode/tmp/<project-key>` (per-project scratch space mounted at `/tmp`; persists temp files across sessions and shadows any stale root-owned files in the image)
 
 ## Testing
 
@@ -287,10 +287,46 @@ from the upstream GitHub release (checksum-verified against the release
 `shasums`). After upgrading Podman on the host, rebuild the image
 (`./path/to/opencode.sh update`).
 
+### SSH ControlMaster Socket Sharing
+
+OpenCode can use the host's already-authenticated SSH masters without keys or
+passwords in the container. Only selected hosts are exposed:
+
+- Hosts are discovered from `ControlPath` values in `~/.ssh/config` that point
+  under `~/.ssh/sockets/<name>/`. Each host uses a per-host directory with the
+  socket at `<dir>/ctl`:
+
+  ```
+  Host jumptsd
+      ControlMaster auto
+      ControlPersist 30m
+      ControlPath ~/.ssh/sockets/%r@%h-%p/ctl
+  ```
+
+  `opencode.sh` creates missing dirs at start (OpenSSH never creates parent
+  directories). Mounting the directory (not the socket file) means a master
+  reconnecting later creates a new socket inode that the running container
+  sees immediately.
+
+- The first run for a project shows a multi-select picker: `space` toggles,
+  `a` toggles all, Enter accepts, `q` cancels. The selection is saved per
+  project in `.opencode/ssh-sockets/<project-key>`.
+- Later runs list the saved hosts and ask `reuse ssh sockets [Y/n]`;
+  answering `n` opens the picker to edit the selection (also when the saved
+  set is empty, shown as `(none)`). `--pick-ssh` always opens it and
+  `--no-ssh` mounts none.
+- Each selected dir is bind-mounted read-only at the same relative path under
+  `/home/dev/`, so the container's ssh finds it through the mounted config.
+- A control socket grants full access to that authenticated session; expose
+  only the hosts a project needs.
+
 ### Clean Temporary Files
 
-Each project's `/tmp/opencode` is backed by `.opencode/tmp/<project-key>` on the
-host. Remove all of them with:
+Each project's `/tmp` is backed by `.opencode/tmp/<project-key>` on the
+host. Run `opencode.sh clean` in a project to delete that project's scratch
+space after a confirmation showing its path, size, and last use. Scratch dirs of
+other projects idle for more than 14 days (`OPENCODE_TMP_RETENTION_DAYS`) are
+pruned automatically at startup. Remove all of them with:
 
 ```bash
 ./cleanup-tmps.sh
@@ -339,4 +375,9 @@ project's instance (`./browser.sh stop`) before starting it again. Other
 projects use different profiles and are unaffected.
 
 ### SSH Not Working
-Verify `~/.ssh/config` exists on host and is mounted in opencode.sh.
+Verify `~/.ssh/config` exists on host and is mounted in opencode.sh. The host
+must have a live ControlMaster for the selected host, and its `ControlPath`
+must use a per-host dir (`~/.ssh/sockets/%r@%h-%p/ctl`). Re-run with
+`--pick-ssh` to check the selection and look for
+`/home/dev/.ssh/sockets/<name>/ctl` in the container; if the socket is stale,
+reconnect on the host first (the container will pick up the new socket).

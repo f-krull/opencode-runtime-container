@@ -50,13 +50,17 @@ When paths are provided, they are resolved relative to the current working direc
 - This tooling repo (mounted at the same path) - provides the `shared-browser` skill and `browser-cli`/`browser.sh` to every project
 - `~/.config/opencode/` - OpenCode settings and API key
 - `~/.local/share/opencode/` - OpenCode data
-- `~/.ssh/config` and `~/.ssh/sockets` - SSH access (OpenCode can SSH without password or key through existing connections shared via ControlPath)
+- `~/.ssh/config` and selected per-host ControlMaster socket dirs under `~/.ssh/sockets/` - SSH access (OpenCode can SSH without password or key through existing connections shared via ControlPath; hosts are chosen per project at startup)
 - `$XDG_RUNTIME_DIR/podman/podman.sock` - rootless Podman API socket (for running tests)
 - `/tmp/.X11-unix` - X11 forwarding (clipboard)
-- `.opencode/tmp/<project-key>` - per-project scratch space mounted at `/tmp/opencode`
+- `.opencode/tmp/<project-key>` - per-project scratch space mounted at `/tmp`
 
-The per-project scratch space keeps OpenCode's temp directory writable even when
-the container image contains a stale root-owned `/tmp/opencode`. Wipe all
+The per-project scratch space keeps the container's `/tmp` writable and
+persistent across sessions while shadowing any stale root-owned files in the
+image. To resume after a crash or restart, it is kept until you remove it:
+`opencode.sh clean` prompts before deleting the current project's scratch space.
+Scratch dirs of other projects idle for more than 14 days
+(`OPENCODE_TMP_RETENTION_DAYS`) are pruned automatically at startup. Wipe all
 projects' temp directories with:
 
 ```bash
