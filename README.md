@@ -54,6 +54,10 @@ When paths are provided, they are resolved relative to the current working direc
 - `$XDG_RUNTIME_DIR/podman/podman.sock` - rootless Podman API socket (for running tests)
 - `/tmp/.X11-unix` - X11 forwarding (clipboard)
 - `.opencode/tmp/<project-key>` - per-project scratch space mounted at `/tmp`
+- When Forgejo is enabled, the `forgejo` skill is mounted read-only at
+  `skills/forgejo/` (and at `~/.grok/skills/forgejo` for Grok), and the shared
+  admin token is copied to `/tmp/forgejo-token`; the data volume
+  `opencode-forgejo-data` is not mounted
 
 The per-project scratch space keeps the container's `/tmp` writable and
 persistent across sessions while shadowing any stale root-owned files in the
@@ -110,3 +114,63 @@ instructions on demand instead of carrying MCP tool schemas in every request.
 Install once: `cd browser-cli && npm install`. The skill source lives in
 `skills/shared-browser/` and is registered via `skills.paths` in the host's
 `~/.config/opencode/opencode.json`.
+
+## Local Forgejo
+
+`opencode.sh` offers one shared local [Forgejo](https://codeberg.org/forgejo/forgejo)
+server for all projects:
+
+```text
+use forgejo? [y/N]
+```
+
+The first run defaults to N. The answer is remembered per project and
+preselected on later runs; explicit `--forgejo`/`--no-forgejo` flags do not
+change it. The prompt only controls whether this project's agent gets access.
+
+- One container (`opencode-forgejo`) and one URL; data lives in the Podman
+  volume `opencode-forgejo-data`.
+- Binds `127.0.0.1` only and disables Forgejo's SSH server.
+- Users, repositories, issues, PRs and milestones are shared by all projects;
+  there is no per-project Forgejo isolation.
+- The agent uses the `opencode` account via an API token; the human uses a
+  separate admin account (default: your host username), so your review of an
+  agent-authored PR is not treated as a self-review.
+- New repositories default to public, so they can be read and cloned without
+  logging in. Private repositories require authentication.
+- The data volume is not mounted into agent containers. The admin token is
+  copied to `/tmp/forgejo-token` for each enabled session; the `forgejo` skill
+  is mounted only when the answer is Y (and for Grok).
+- On exit you are asked whether to stop the shared server; it is only offered
+  when no other project session still uses it. The default is to leave it
+  running.
+
+Non-interactive control:
+
+```bash
+./opencode.sh --forgejo               # start without prompting
+./opencode.sh --no-forgejo            # do not expose it for this session
+./opencode.sh --keep-forgejo          # never stop it on exit
+./opencode.sh --stop-forgejo-on-exit  # stop on exit when this is the last user
+./opencode.sh forgejo status          # host-side management (global)
+./opencode.sh forgejo start|url|credentials|stop|reset|list
+```
+
+To log in to the web UI:
+
+```bash
+./opencode.sh forgejo credentials     # URL, human username, human password
+```
+
+The human username/password are also printed immediately after you answer Y to
+the Forgejo prompt. The `opencode` account is for the agent's API token; do not
+use it for the web UI.
+
+`forgejo reset` deletes the shared container and data volume for **all
+projects**; it asks first, and `--force` skips the confirmation. The first
+start pulls `codeberg.org/forgejo/forgejo:17.0.2-rootless`; override with
+`FORGEJO_IMAGE` to pin another rootless release.
+
+Legacy per-project containers (`opencode-forgejo-<project-key>`) and their data
+under `~/.local/share/opencode-forgejo/<project-key>/` are no longer used by
+the shared implementation. `forgejo list` shows them for cleanup.
