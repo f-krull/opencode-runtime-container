@@ -1020,18 +1020,30 @@ host_podman_version() {
     podman --version | awk '{print $NF}'
 }
 
-# The container's Podman remote client must match the host's Podman version
-# (the libpod remote API is not cross-version compatible).
-build_image() {
-    local podman_version
-    podman_version="$(host_podman_version)"
+host_openssh_version() {
+    ssh -V 2>&1 | sed -n 's/^OpenSSH_\([^ ,]*\).*/\1/p'
+}
 
-    echo "→ Building opencode container with Podman remote client v${podman_version}"
+# The container's Podman remote client must match the host's Podman version
+# (the libpod remote API is not cross-version compatible). OpenSSH must also
+# match: the host's ~/.ssh/config is mounted in, and algorithm names can change
+# between releases (e.g. 10.6 renamed ssh-mldsa44-ed25519@openssh.com).
+build_image() {
+    local podman_version openssh_version
+    podman_version="$(host_podman_version)"
+    openssh_version="$(host_openssh_version || true)"
+    if [[ -z "${openssh_version}" ]]; then
+        openssh_version="10.5p1"
+        echo "→ Could not detect host OpenSSH version; using ${openssh_version}" >&2
+    fi
+
+    echo "→ Building opencode container with Podman remote client v${podman_version} and OpenSSH ${openssh_version}"
     podman build -t opencode-fk \
         --build-arg OPENCODE_VERSION="${OPENCODE_VERSION}" \
         --build-arg UID="$(id -u)" \
         --build-arg GID="$(id -g)" \
         --build-arg PODMAN_VERSION="${podman_version}" \
+        --build-arg OPENSSH_VERSION="${openssh_version}" \
         -f "${SCRIPT_DIR}/Dockerfile" "${SCRIPT_DIR}"
 }
 
@@ -1845,8 +1857,8 @@ apply_ssh_socket_selection() {
 
     local -A index_by_name=()
     local -A selected=()
-    local i name have_memory=0
-    local -a saved=() saved_names=() saved_dirs=() saved_labels=()
+    local i idx name have_memory=0
+    local -a saved=() saved_names=() saved_dirs=() saved_labels=() saved_states=()
 
     for (( i = 0; i < ${#SSH_SOCKET_DIRS[@]}; i++ )); do
         index_by_name["$(basename -- "${SSH_SOCKET_DIRS[$i]}")"]="${i}"
@@ -1864,6 +1876,7 @@ apply_ssh_socket_selection() {
         saved_names+=("${name}")
         saved_dirs+=("${SSH_SOCKET_DIRS[$i]}")
         saved_labels+=("${SSH_SOCKET_LABELS[$i]}")
+        saved_states+=("${SSH_SOCKET_STATES[$i]}")
     done
 
     if [[ "${SSH_SOCKETS_MODE}" == "pick" ]]; then
@@ -1881,7 +1894,9 @@ apply_ssh_socket_selection() {
 
         echo "SSH sockets for this project:"
         if (( ${#saved_labels[@]} > 0 )); then
-            printf '  %s\n' "${saved_labels[@]}"
+            for idx in "${!saved_labels[@]}"; do
+                printf '  %s (%s)\n' "${saved_labels[$idx]}" "${saved_states[$idx]}"
+            done
         else
             printf '  (none)\n'
         fi

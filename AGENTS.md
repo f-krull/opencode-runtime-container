@@ -403,6 +403,18 @@ from the upstream GitHub release (checksum-verified against the release
 `shasums`). After upgrading Podman on the host, rebuild the image
 (`./path/to/opencode.sh update`).
 
+### OpenSSH Version
+
+The host's `~/.ssh/config` is mounted into the container, so the container's
+OpenSSH must understand the same directives and algorithm names. Matching the
+host release is required: OpenSSH 10.6 renamed `ssh-mldsa44-ed25519@openssh.com`,
+so a config written for 10.5 fails on 10.6. `build.sh` and `opencode.sh` read
+the host version with `ssh -V` and pass it as the `OPENSSH_VERSION` build arg;
+the Dockerfile builds that exact portable release from source and verifies its
+PGP signature against the pinned OpenBSD release key fingerprint. After
+upgrading OpenSSH on the host, rebuild the image (`./path/to/opencode.sh
+update`).
+
 ### SSH ControlMaster Socket Sharing
 
 OpenCode can use the host's already-authenticated SSH masters without keys or
@@ -422,7 +434,13 @@ passwords in the container. Only selected hosts are exposed:
   `opencode.sh` creates missing dirs at start (OpenSSH never creates parent
   directories). Mounting the directory (not the socket file) means a master
   reconnecting later creates a new socket inode that the running container
-  sees immediately.
+  sees immediately. `ControlPath` alone only names the socket; set
+  `ControlMaster auto` for multiplexing and `ControlPersist` so the master
+  outlives the last session.
+
+- `ControlPath` must expand identically on the host and in the container.
+  Hosts whose path uses `%r` need an explicit `User`, because the container
+  user (`dev`) differs from the host user.
 
 - The first run for a project shows a multi-select picker: `space` toggles,
   `a` toggles all, Enter accepts, `q` cancels. The selection is saved per

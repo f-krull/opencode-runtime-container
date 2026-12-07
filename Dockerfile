@@ -1,4 +1,57 @@
-FROM debian:13.3-slim 
+# ========================================
+# OpenSSH matching the host
+# The host's ~/.ssh/config is mounted into the container, so its directives
+# must be understood by the same OpenSSH release. Newer is not always
+# compatible: 10.6 renamed ssh-mldsa44-ed25519@openssh.com, so a host config
+# written for 10.5 breaks on 10.6. build.sh/opencode.sh pass the host's
+# `ssh -V` version as OPENSSH_VERSION, so container and host stay in sync.
+# The release tarball is verified against the OpenBSD OpenSSH release key.
+# ========================================
+FROM debian:13.3-slim AS openssh-build
+
+ARG OPENSSH_VERSION=10.5p1
+ARG OPENSSH_RELEASE_KEY_FPR="7168B983815A5EEF59A4ADFD2A3F414E736060BA 59C2118ED206D927E667EBE3D3E5F56B6D920D30"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        curl \
+        gnupg \
+        libssl-dev \
+        zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# configure uses large bash here-documents whose temp files must be readable
+# after unlink; some rootless Podman storage drivers (fuse-overlayfs) cannot do
+# that, so keep TMPDIR on tmpfs.
+RUN set -eu; \
+    base_url="https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable"; \
+    tarball="openssh-${OPENSSH_VERSION}.tar.gz"; \
+    curl -fsSL "${base_url}/${tarball}" -o "/tmp/${tarball}"; \
+    curl -fsSL "${base_url}/${tarball}.asc" -o "/tmp/${tarball}.asc"; \
+    curl -fsSL "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/RELEASE_KEY.asc" -o /tmp/RELEASE_KEY.asc; \
+    export GNUPGHOME="$(mktemp -d)"; \
+    gpg --batch --quiet --import /tmp/RELEASE_KEY.asc; \
+    signer="$(gpg --batch --status-fd=1 --verify "/tmp/${tarball}.asc" "/tmp/${tarball}" 2>/dev/null | awk '/VALIDSIG/ {print $3; exit}')"; \
+    case " ${OPENSSH_RELEASE_KEY_FPR} " in \
+        *" ${signer} "*) ;; \
+        *) echo "ERROR: OpenSSH tarball signed by unexpected key: ${signer:-unknown}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /src; \
+    tar -xzf "/tmp/${tarball}" -C /src --strip-components=1; \
+    cd /src; \
+    TMPDIR=/dev/shm ./configure --prefix=/usr --sysconfdir=/etc/ssh \
+        --without-pam --without-selinux; \
+    TMPDIR=/dev/shm make -j"$(nproc)"; \
+    make install DESTDIR=/openssh; \
+    install -D -m 0755 contrib/ssh-copy-id /openssh/usr/bin/ssh-copy-id; \
+    install -D -m 0644 contrib/ssh-copy-id.1 /openssh/usr/share/man/man1/ssh-copy-id.1; \
+    rm -rf /tmp/openssh* /tmp/RELEASE_KEY.asc "${GNUPGHOME}"
+
+FROM debian:13.3-slim
+
+# Install the host-matched OpenSSH client and server.
+COPY --from=openssh-build /openssh/ /
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -15,10 +68,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     npm \
     node.js \
     nano \
-    ssh \
     xxd \
     file \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && ssh -V
 
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
